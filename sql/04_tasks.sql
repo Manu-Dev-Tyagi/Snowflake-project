@@ -1,0 +1,44 @@
+-- 04_tasks.sql : orchestration with a task graph (no external scheduler needed).
+--
+--   T_ROOT (every 5 min, only runs if ANY Bronze stream has new data)
+--     |- T_SILVER_CUSTOMERS
+--     |- T_SILVER_PRODUCTS
+--     |- T_SILVER_ORDERS
+--     '- T_SILVER_EVENTS
+--           '- T_QUALITY (AFTER all four silver tasks)
+--
+-- The WHEN clause means the warehouse is not resumed when there is nothing to process.
+-- Gold is NOT in this graph: it is built with Dynamic Tables that refresh themselves (05_gold.sql).
+
+USE ROLE MEDALLION_ENGINEER;
+USE WAREHOUSE MEDALLION_WH;
+USE DATABASE MEDALLION_DB;
+USE SCHEMA SILVER;
+
+ALTER TASK IF EXISTS SILVER.T_ROOT SUSPEND;
+
+CREATE OR REPLACE TASK SILVER.T_ROOT
+  WAREHOUSE = MEDALLION_WH
+  SCHEDULE  = '5 MINUTE'
+  WHEN SYSTEM$STREAM_HAS_DATA('BRONZE.STRM_RAW_CUSTOMERS')
+    OR SYSTEM$STREAM_HAS_DATA('BRONZE.STRM_RAW_PRODUCTS')
+    OR SYSTEM$STREAM_HAS_DATA('BRONZE.STRM_RAW_ORDERS')
+    OR SYSTEM$STREAM_HAS_DATA('BRONZE.STRM_RAW_EVENTS')
+AS
+  SELECT 'pipeline triggered' AS msg;
+
+CREATE OR REPLACE TASK SILVER.T_SILVER_CUSTOMERS WAREHOUSE = MEDALLION_WH AFTER SILVER.T_ROOT
+AS CALL SILVER.SP_LOAD_CUSTOMERS();
+
+CREATE OR REPLACE TASK SILVER.T_SILVER_PRODUCTS WAREHOUSE = MEDALLION_WH AFTER SILVER.T_ROOT
+AS CALL SILVER.SP_LOAD_PRODUCTS();
+
+CREATE OR REPLACE TASK SILVER.T_SILVER_ORDERS WAREHOUSE = MEDALLION_WH AFTER SILVER.T_ROOT
+AS CALL SILVER.SP_LOAD_ORDERS();
+
+CREATE OR REPLACE TASK SILVER.T_SILVER_EVENTS WAREHOUSE = MEDALLION_WH AFTER SILVER.T_ROOT
+AS CALL SILVER.SP_LOAD_EVENTS();
+
+-- T_QUALITY is created in 06_quality.sql (it needs AUDIT.SP_RUN_QUALITY_CHECKS to exist first).
+-- Tasks are created SUSPENDED and enabled at the end of 06_quality.sql.
+-- Re-running this file replaces the graph; if you hit a dependency error, run 99_teardown.sql first.

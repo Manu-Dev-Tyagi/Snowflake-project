@@ -1,0 +1,2 @@
+snowflake-connector-python>=3.7
+confluent-kafka>=2.3
